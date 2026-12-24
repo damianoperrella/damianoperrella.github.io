@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="pt-color" content="#14110e">
+<title>All Cards — Damiano Perrella</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/site.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #fff; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  #fade { position: fixed; inset: 0; background: #000; z-index: 10; pointer-events: none; opacity: 1; transition: opacity 2.2s ease; }
+  #fade.go { opacity: 0; }
+  .id { position: fixed; top: 0; left: 0; right: 0; z-index: 20; padding: 1.25rem 1.75rem 2.5rem; text-align: right; font-size: 15px; line-height: 1.4; pointer-events: none;
+        background: linear-gradient(rgba(0,0,0,.7), rgba(0,0,0,0)); }
+  .id a { display: block; width: fit-content; margin-left: auto; pointer-events: auto; color: #fff; text-decoration: none; font-variant-numeric: tabular-nums; }
+  .id a:hover, .id a:focus-visible, .all:hover, .all:focus-visible, .redeal:hover, .redeal:focus-visible { text-decoration: underline; text-underline-offset: 3px; outline: none; }
+  .all, .redeal { position: fixed; z-index: 20; bottom: 1.4rem; color: #fff; font: inherit; font-size: 15px; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; text-shadow: 0 1px 8px #000; }
+  .back { position: fixed; z-index: 20; top: 1.25rem; left: 1.75rem; color: #fff; font-size: 15px; text-decoration: none; text-shadow: 0 1px 8px #000; }
+  .back:hover, .back:focus-visible { text-decoration: underline; text-underline-offset: 3px; outline: none; }
+  .all { right: 1.75rem; } .redeal { left: 50%; transform: translateX(-50%); }
+  .redeal:disabled { opacity: .5; cursor: default; text-decoration: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .sr img { width: 4px; height: 4px; }
+  #nogl { display: none; position: fixed; inset: 0; z-index: 30; align-items: center; justify-content: center; text-align: center; padding: 2rem; font-size: 16px; line-height: 1.5; }
+  #nogl a { color: #fff; }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="-1" aria-hidden="true"></canvas>
+<div id="fade"></div>
+<header class="id">
+  <a href="/about">Damiano Perrella</a>
+  <a href="/fate" id="clock" aria-label="Current date and time. Open the planetary chart."></a>
+</header>
+<nav class="sr" id="links" aria-label="All projects"></nav>
+<a class="back" href="/room/?from=hall" id="back">&larr; The Table</a>
+<button class="redeal" id="walk" type="button">Pause</button>
+<div id="nogl"><p>This page draws a room in 3D and your browser cannot show it.<br><a href="/cards">Go to the cards instead</a></p></div>
+<script src="/projects.js"></script>
+<script src="/room/engine.js"></script>
+<script src="cards.js"></script>
+</body>
+</html>
