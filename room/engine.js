@@ -27,12 +27,13 @@
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     return p;
   }
-  const NL = 24;
+  const NL = 32;
   const hatch = program(`#version 300 es
     in vec3 aPos, aNrm, aS, aU, aInk; in float aMode, aFreq; in vec4 aC;
-    uniform mat4 uVP;
+    uniform mat4 uVP, uModel;
     out vec3 vP, vN, vS, vU, vInk; out float vMode, vFreq; out vec4 vC;
-    void main() { vP = aPos; vN = aNrm; vS = aS; vU = aU; vInk = aInk; vMode = aMode; vFreq = aFreq; vC = aC; gl_Position = uVP * vec4(aPos, 1.); }`,
+    void main() { vec4 w = uModel * vec4(aPos, 1.); vP = w.xyz; vN = mat3(uModel) * aNrm; vS = mat3(uModel) * aS; vU = mat3(uModel) * aU; vInk = aInk; vMode = aMode; vFreq = aFreq;
+                  vC = vec4((uModel * vec4(aC.xyz, 1.)).xyz, aC.w); gl_Position = uVP * w; }`,
   `#version 300 es
     precision highp float;
     in vec3 vP, vN, vS, vU, vInk; in float vMode, vFreq; in vec4 vC;
@@ -123,7 +124,7 @@
         o = vec4(0., 0., 0., a); return;
       }
       vec4 c = texture(uTex, vUV);
-      if (uEdge > .5) { o = vec4(vec3(.26, .22, .16) * uB, c.a); return; }          // the thickness of the card
+      if (uEdge > .5) { o = vec4(vec3(.24, .23, .20) * uB, c.a); return; }          // the thickness of the card
       float tone = uB * (.86 + .14 * (1. - vUV.y));      // the near end of the card catches a little more light
       o = vec4(c.rgb * tone * vec3(1., .975, .93), c.a);
     }`);
@@ -152,7 +153,7 @@
 
   /* ---------------- geometry: one big buffer of hatched surfaces ---------------- */
   const V = [];
-  const CREAM = [.93, .86, .70], RED = [.92, .11, .14];
+  const CREAM = [.97, .95, .90], RED = [.92, .11, .14];
   function vert(p, n, pr) { V.push(p[0], p[1], p[2], n[0], n[1], n[2], pr.S[0], pr.S[1], pr.S[2], pr.U[0], pr.U[1], pr.U[2], pr.mode, pr.freq * .6, pr.C[0], pr.C[1], pr.C[2], pr.C[3], pr.ink[0], pr.ink[1], pr.ink[2]); }
   function quad(a, b, c, d, n, pr) { vert(a, n, pr); vert(b, n, pr); vert(c, n, pr); vert(a, n, pr); vert(c, n, pr); vert(d, n, pr); }
   const planar = (S, U, freq, ink) => ({ S, U, mode: 0, freq, C: [0, 0, 0, 0], ink });
@@ -178,7 +179,7 @@
   }
 
 
-  const STONE = [.80, .72, .54], FLOORC = [.62, .56, .42], CLOTH = [.93, .88, .75];
+  const STONE = [.93, .91, .85], FLOORC = [.79, .77, .70], CLOTH = [.99, .98, .94];
   const Y3 = [0, 1, 0];
   const SP = 1.7, HW = 7.5, THICK = .75, WFRAC = .68;
   const archYof = w => u => { const a = Math.abs(u); return SP + Math.sqrt(Math.max(0, w * w - (a + w / 2) * (a + w / 2))); };
@@ -234,13 +235,69 @@
 
   /* ---------- upload the surfaces, flames and lights ---------- */
   let hvao = null, nVerts = 0;
-  function upload() {
-    const vbuf = new Float32Array(V); nVerts = vbuf.length / 21;
-    hvao = gl.createVertexArray(); gl.bindVertexArray(hvao);
-    const hb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, hb); gl.bufferData(gl.ARRAY_BUFFER, vbuf, gl.STATIC_DRAW);
+  function makeVao(floats) {
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const hb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, hb); gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
     [["aPos", 3, 0], ["aNrm", 3, 3], ["aS", 3, 6], ["aU", 3, 9], ["aMode", 1, 12], ["aFreq", 1, 13], ["aC", 4, 14], ["aInk", 3, 18]].forEach(([nm, sz, off]) => {
       const l = gl.getAttribLocation(hatch, nm); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, sz, gl.FLOAT, false, 84, off * 4);
     });
+    return vao;
+  }
+  function upload() { const vbuf = new Float32Array(V); nVerts = vbuf.length / 21; hvao = makeVao(vbuf); }
+  /* a separate piece of the scene that can be moved and turned: build() draws it around the origin, facing +z */
+  const objects = [], IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  function addObject(build) {
+    const start = V.length; build(); const part = new Float32Array(V.splice(start));
+    const o = { vao: makeVao(part), n: part.length / 21, model: IDENT }; objects.push(o); return o;
+  }
+  /* a matrix that puts something built at the origin at (x, 0, z), turned by phi (its +z end points towards (sin phi, cos phi)) */
+  const place = (x, z, phi) => { const c = Math.cos(phi), s = Math.sin(phi); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x, 0, z, 1]); };
+
+  /* a red hooded figure with a dark, empty hood, holding a staff. Built at the origin, facing +z. */
+  function hooded(withStaff) {
+    return addObject(() => {
+      const prof = [[0, .56, .50, 0], [.35, .47, .40, 0], [.9, .36, .27, 0], [1.3, .34, .24, 0], [1.52, .38, .25, 0], [1.62, .25, .22, 0], [1.72, .25, .27, .02], [1.85, .23, .27, .04], [1.98, .13, .17, .07], [2.12, .03, .05, .1]];
+      const at = y => { for (let k = 0; k < prof.length - 1; k++) if (y <= prof[k + 1][0]) { const a = prof[k], b = prof[k + 1], t = (y - a[0]) / (b[0] - a[0]); return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]; } return prof[prof.length - 1].slice(1); };
+      const seg = 28, pr = { S: [0, 0, 0], U: [0, 0, 0], mode: 1, freq: 90, C: [0, 0, 0, .3], ink: [.80, .10, .12] };
+      const pt = (th, y) => { const [rx, rz, zo] = at(y); return [rx * Math.sin(th), y, zo + rz * Math.cos(th)]; };
+      const nm = (th, y) => { const [rx, rz] = at(y), v = [Math.sin(th) / rx, .35, Math.cos(th) / rz], l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; };
+      const ys = []; for (let k = 0; k <= 40; k++) ys.push(2.12 * k / 40);
+      for (let k = 0; k < ys.length - 1; k++) for (let i = 0; i < seg; i++) {
+        const a0 = i / seg * 6.28319, a1 = (i + 1) / seg * 6.28319, y0 = ys[k], y1 = ys[k + 1];
+        vert(pt(a0, y0), nm(a0, y0), pr); vert(pt(a1, y0), nm(a1, y0), pr); vert(pt(a1, y1), nm(a1, y1), pr);
+        vert(pt(a0, y0), nm(a0, y0), pr); vert(pt(a1, y1), nm(a1, y1), pr); vert(pt(a0, y1), nm(a0, y1), pr);
+      }
+      const void_ = { S: [0, 0, 0], U: [0, 0, 0], mode: 1, freq: 10, C: [0, 0, 0, .3], ink: [0, 0, 0] };
+      const vp = (s, f) => pt(.78 * s * Math.cos(f), 1.79 + .2 * s * Math.sin(f));
+      const vn = (s, f) => nm(.78 * s * Math.cos(f), 1.79 + .2 * s * Math.sin(f));
+      for (let r = 0; r < 5; r++) for (let i = 0; i < 22; i++) {
+        const s0 = r / 5, s1 = (r + 1) / 5, f0 = i / 22 * 6.28319, f1 = (i + 1) / 22 * 6.28319;
+        quad(vp(s0, f0), vp(s1, f0), vp(s1, f1), vp(s0, f1), vn(s1, f0), void_);
+      }
+      if (withStaff) cylinder(0, 0, 2.0, .7, .028, 10, 90, [.2, .19, .17], true);
+    });
+  }
+  /* a sign board's face: ink on pale paper, with a rough double border */
+  function signFace(text) {
+    const W = 512, H = 270, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+    x.fillStyle = "#f4f1e8"; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 1200; i++) { x.strokeStyle = `rgba(60,55,45,${.02 + Math.random() * .05})`; x.lineWidth = .6 + Math.random(); const a = Math.random() * W, b = Math.random() * H, l = 3 + Math.random() * 14, t = Math.random() * 6.28; x.beginPath(); x.moveTo(a, b); x.lineTo(a + Math.cos(t) * l, b + Math.sin(t) * l); x.stroke(); }
+    const INK = "#1b1812"; x.strokeStyle = INK; x.lineWidth = 7; x.strokeRect(6, 6, W - 12, H - 12); x.lineWidth = 2; x.strokeRect(22, 22, W - 44, H - 44);
+    x.fillStyle = INK; x.textAlign = "center"; x.textBaseline = "middle";
+    let size = 78; const f = n => "500 " + n + "px 'Helvetica Neue', Helvetica, Arial, sans-serif"; x.font = f(size); if (x.letterSpacing !== undefined) x.letterSpacing = "10px";
+    while (x.measureText(text.toUpperCase()).width > W - 90 && size > 30) { size -= 4; x.font = f(size); }
+    x.fillText(text.toUpperCase(), W / 2 + 5, H / 2 + 4);
+    return c;
+  }
+  /* the round room: a floor, and rings of pointed arches with more rings seen through them, going on and on */
+  function buildRoom() {
+    quad([-45, 0, 45], [45, 0, 45], [45, 0, -45], [-45, 0, -45], [0, 1, 0], planar([1, 0, 0], [0, 0, 1], 40, FLOORC));
+    const frames0 = [];
+    for (let k = 0; k < 5; k++) {
+      const R = 6.5 + 4.3 * k, N = Math.round(2 * Math.PI * R / 3.9), p = 2 * Math.PI / N, off = (k % 2) * p / 2;
+      for (let i = -N; i <= N; i++) { const th = off + i * p; if (Math.abs(th) < 1.5) ringBay(th, R, p, k === 0 ? frames0 : null); }
+    }
+    return frames0;
   }
   let flames = [], fvao = null, nFlameVerts = 0;
   function setFlames(list) {                            // {x,y,z,w,h,ph}
@@ -275,10 +332,10 @@
     const INK = "#1d1710", font = "'Helvetica Neue', Helvetica, Arial, sans-serif";
     /* aged paper, with rounded corners */
     x.clearRect(0, 0, W, H); rr(0, 0, W, H, 34); x.save(); x.clip();
-    const g = x.createRadialGradient(W / 2, H / 2, 120, W / 2, H / 2, 560); g.addColorStop(0, "#eee5cf"); g.addColorStop(1, "#d9cba9");
+    const g = x.createRadialGradient(W / 2, H / 2, 120, W / 2, H / 2, 560); g.addColorStop(0, "#f6f3ea"); g.addColorStop(1, "#e3ddcb");
     x.fillStyle = g; x.fillRect(0, 0, W, H);
     for (let i = 0; i < 2600; i++) { x.strokeStyle = `rgba(${70 + Math.random() * 40 | 0},${50 + Math.random() * 30 | 0},30,${.02 + Math.random() * .05})`; x.lineWidth = .6 + Math.random(); const a = Math.random() * W, b = Math.random() * H, l = 3 + Math.random() * 12, t = Math.random() * 6.28; x.beginPath(); x.moveTo(a, b); x.lineTo(a + Math.cos(t) * l, b + Math.sin(t) * l); x.stroke(); }
-    x.strokeStyle = "rgba(60,40,20,.22)"; x.lineWidth = 10; rr(2, 2, W - 4, H - 4, 32); x.stroke();            // worn, darker edge
+    x.strokeStyle = "rgba(50,45,35,.2)"; x.lineWidth = 10; rr(2, 2, W - 4, H - 4, 32); x.stroke();            // worn, darker edge
     x.restore();
     /* a double ruled frame with small corner flourishes, drawn like an engraving */
     x.strokeStyle = INK; x.lineWidth = 2.2; rr(18, 18, W - 36, H - 36, 20); x.stroke();
@@ -338,7 +395,7 @@
   addEventListener("resize", resize); resize();
 
   const U = (p, n) => gl.getUniformLocation(p, n);
-  const uH = { vp: U(hatch, "uVP"), cam: U(hatch, "uCam"), L: U(hatch, "uL[0]"), n: U(hatch, "uN"), gain: U(hatch, "uGain") };
+  const uH = { model: U(hatch, "uModel"), vp: U(hatch, "uVP"), cam: U(hatch, "uCam"), L: U(hatch, "uL[0]"), n: U(hatch, "uN"), gain: U(hatch, "uGain") };
   const uF = { vp: U(flameP, "uVP"), right: U(flameP, "uRight"), t: U(flameP, "uTime") };
   const uC = { vp: U(cardP, "uVP"), m: U(cardP, "uM"), tex: U(cardP, "uTex"), b: U(cardP, "uB"), sh: U(cardP, "uShadow"), edge: U(cardP, "uEdge") };
   const uP = { s: U(postP, "uS"), px: U(postP, "uPx") };
@@ -359,6 +416,7 @@
   /* cards: the scene gives a function that calls drawShadow / drawCard for each one */
   const api = {
     drawShadow(m) { gl.depthMask(false); gl.uniform1f(uC.sh, 1); gl.uniformMatrix4fv(uC.m, false, m); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.depthMask(true); },
+    drawEdge(m, tex, thick, cardH) { gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1f(uC.sh, 0); gl.uniform1f(uC.b, .5); gl.uniform1f(uC.edge, 1); gl.uniformMatrix4fv(uC.m, false, M.mul(m, M.trans(0, -thick, .012 / cardH))); gl.drawArrays(gl.TRIANGLES, 0, 6); },
     drawCard(m, tex, b, thick, cardH) {
       gl.uniform1f(uC.sh, 0); gl.uniform1f(uC.b, b); gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1f(uC.edge, 1); gl.uniformMatrix4fv(uC.m, false, M.mul(m, M.trans(0, -thick, .012 / cardH))); gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -373,7 +431,8 @@
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     gl.useProgram(hatch); gl.bindVertexArray(hvao);
     gl.uniformMatrix4fv(uH.vp, false, VP); gl.uniform3fv(uH.cam, pos); gl.uniform4fv(uH.L, lights); gl.uniform1i(uH.n, nLights); gl.uniform1f(uH.gain, 1.4);
-    gl.drawArrays(gl.TRIANGLES, 0, nVerts);
+    gl.uniformMatrix4fv(uH.model, false, IDENT); gl.drawArrays(gl.TRIANGLES, 0, nVerts);
+    objects.forEach(o => { gl.bindVertexArray(o.vao); gl.uniformMatrix4fv(uH.model, false, o.model); gl.drawArrays(gl.TRIANGLES, 0, o.n); });
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(flameP); gl.bindVertexArray(fvao); gl.depthMask(false);
     gl.uniformMatrix4fv(uF.vp, false, VP); gl.uniform3f(uF.right, Math.cos(yaw), 0, Math.sin(yaw)); gl.uniform1f(uF.t, clock);
@@ -391,7 +450,7 @@
     cardPass(api);
   }
 
-  return { gl, reduce, M, V, vert, quad, box, cylinder, planar, STONE, FLOORC, CLOTH, CREAM, RED, Y3, SP, HW, bayAt, ringBay, door, upload, setFlames, setLights, lights,
+  return { gl, reduce, M, V, vert, quad, box, cylinder, planar, STONE, FLOORC, CLOTH, CREAM, RED, Y3, SP, HW, bayAt, ringBay, door, upload, addObject, hooded, signFace, place, buildRoom, setFlames, setLights, lights,
            cardFace, makeTexture, absUrl, flick, NL, camera, project, inQuad, render, resize };
   };
 })();
